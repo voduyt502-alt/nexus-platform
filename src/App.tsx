@@ -79,7 +79,7 @@ function App() {
 
   const removeTask = (id: number) => persist(tasks.filter(task => task.id !== id))
 
-  const pageTitle = activeNav === 'Overview' ? 'Good morning, Louis' : activeNav
+  const todayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()).toUpperCase()\n  const hour = new Date().getHours()\n  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'\n  const pageTitle = activeNav === 'Overview' ? `${greeting}, Louis` : activeNav
   const pageSubtitle = activeNav === 'Overview'
     ? "Here's what's happening across your workspace today."
     : `Your ${activeNav.toLowerCase()} workspace is ready to explore.`
