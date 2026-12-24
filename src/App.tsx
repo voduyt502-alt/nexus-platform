@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Activity, ArrowDownRight, ArrowUpRight, Bell, Bot, CalendarDays,
   Check, CheckCheck, ChevronDown, CircleHelp, Command, FileText,
@@ -41,6 +41,7 @@ function App() {
       return initialTasks
     }
   })
+  const [apiStatus, setApiStatus] = useState<'connecting' | 'online' | 'offline'>('connecting')
   const [filter, setFilter] = useState('All tasks')
   const [query, setQuery] = useState('')
   const [showComposer, setShowComposer] = useState(false)
@@ -50,10 +51,30 @@ function App() {
   const [assistantText, setAssistantText] = useState('')
   const [showAssistant, setShowAssistant] = useState(false)
 
-  const persist = (next: Task[]) => {
+  const persistLocal = (next: Task[]) => {
     setTasks(next)
     localStorage.setItem('nexus-tasks', JSON.stringify(next))
   }
+
+  useEffect(() => {
+    let active = true
+    fetch('/api/tasks')
+      .then(response => {
+        if (!response.ok) throw new Error('API request failed')
+        return response.json()
+      })
+      .then(result => {
+        if (!active) return
+        const serverTasks = result.data as Task[]
+        setTasks(serverTasks)
+        localStorage.setItem('nexus-tasks', JSON.stringify(serverTasks))
+        setApiStatus('online')
+      })
+      .catch(() => {
+        if (active) setApiStatus('offline')
+      })
+    return () => { active = false }
+  }, [])
 
   const visibleTasks = useMemo(() => tasks.filter(task => {
     const matchesFilter = filter === 'All tasks' || task.status === filter
@@ -64,22 +85,59 @@ function App() {
   const completed = tasks.filter(task => task.status === 'Done').length
   const completion = tasks.length ? Math.round(completed / tasks.length * 100) : 0
 
-  const addTask = (event: React.FormEvent) => {
+  const addTask = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!newTitle.trim()) return
-    persist([{ id: Date.now(), title: newTitle.trim(), project: newProject, priority: newPriority, status: 'To do', due: 'No date' }, ...tasks])
+    const draft = { title: newTitle.trim(), project: newProject, priority: newPriority, status: 'To do' as const, due: 'No date' }
+    if (apiStatus === 'online') {
+      try {
+        const response = await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft) })
+        if (!response.ok) throw new Error('Create failed')
+        const result = await response.json()
+        persistLocal([result.data as Task, ...tasks])
+      } catch {
+        setApiStatus('offline')
+        persistLocal([{ id: Date.now(), ...draft }, ...tasks])
+      }
+    } else {
+      persistLocal([{ id: Date.now(), ...draft }, ...tasks])
+    }
     setNewTitle('')
     setShowComposer(false)
   }
 
-  const cycleStatus = (task: Task) => {
+  const cycleStatus = async (task: Task) => {
     const nextStatus: Task['status'] = task.status === 'To do' ? 'In progress' : task.status === 'In progress' ? 'Done' : 'To do'
-    persist(tasks.map(item => item.id === task.id ? { ...item, status: nextStatus } : item))
+    if (apiStatus === 'online') {
+      try {
+        const response = await fetch('/api/tasks/' + task.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: nextStatus }) })
+        if (!response.ok) throw new Error('Update failed')
+        const result = await response.json()
+        persistLocal(tasks.map(item => item.id === task.id ? result.data as Task : item))
+        return
+      } catch {
+        setApiStatus('offline')
+      }
+    }
+    persistLocal(tasks.map(item => item.id === task.id ? { ...item, status: nextStatus } : item))
   }
 
-  const removeTask = (id: number) => persist(tasks.filter(task => task.id !== id))
+  const removeTask = async (id: number) => {
+    if (apiStatus === 'online') {
+      try {
+        const response = await fetch('/api/tasks/' + id, { method: 'DELETE' })
+        if (!response.ok) throw new Error('Delete failed')
+      } catch {
+        setApiStatus('offline')
+      }
+    }
+    persistLocal(tasks.filter(task => task.id !== id))
+  }
 
-  const todayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()).toUpperCase()\n  const hour = new Date().getHours()\n  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'\n  const pageTitle = activeNav === 'Overview' ? `${greeting}, Louis` : activeNav
+  const todayLabel = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date()).toUpperCase()
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  const pageTitle = activeNav === 'Overview' ? `${greeting}, Louis` : activeNav
   const pageSubtitle = activeNav === 'Overview'
     ? "Here's what's happening across your workspace today."
     : `Your ${activeNav.toLowerCase()} workspace is ready to explore.`
@@ -111,7 +169,7 @@ function App() {
         </header>
 
         <div className="content-wrap">
-          <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> THURSDAY, DECEMBER 24, 2026</div><h1>{pageTitle}<span className="wave">✳</span></h1><p>{pageSubtitle}</p></div><button className="primary-button" onClick={() => setShowComposer(true)}><Plus size={17} /> Create new</button></section>
+          <section className="welcome-row"><div><div className="eyebrow"><span className="live-dot" /> {todayLabel} <span className="api-status">{apiStatus === 'online' ? '· API CONNECTED' : apiStatus === 'connecting' ? '· CONNECTING…' : '· LOCAL MODE'}</span></div><h1>{pageTitle}<span className="wave">✳</span></h1><p>{pageSubtitle}</p></div><button className="primary-button" onClick={() => setShowComposer(true)}><Plus size={17} /> Create new</button></section>
 
           <section className="metric-grid">
             <article className="metric-card"><div className="metric-top"><span>Active projects</span><span className="metric-icon violet"><FolderKanban size={17} /></span></div><div className="metric-value">04</div><div className="metric-foot"><span className="trend positive"><ArrowUpRight size={14} /> 2 new</span><span>compared to last month</span></div><div className="sparkline purple-line"><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/><i/></div></article>
